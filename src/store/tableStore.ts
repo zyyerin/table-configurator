@@ -1,19 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
-// 桌子参数接口
-interface TableParameters {
-  tableWidth: number;  // 桌子宽度
-  tableLength: number; // 桌子长度
-  legHeight: number;   // 桌腿高度
-  legWidth: number;    // 桌腿宽度
-  legMinWidth: number; // 桌腿底部最小宽度
-  legTiltAngle: number; // 桌腿倾斜角度
-  tableThickness: number; // 桌面厚度
-  roundedCorners: number; // 桌面圆角百分比 (0-100)
-  material: 'titanium' | 'bronze' | 'plastic' | 'stainless_steel';
-  plasticColor: string; // 塑料颜色RGB值
-}
+import type { TableParameters } from '../types';
 
 // 已保存设计接口
 interface SavedDesign {
@@ -30,6 +18,7 @@ interface TableState {
   parameters: TableParameters;
   savedDesigns: SavedDesign[];
   updateParameter: <K extends keyof TableParameters>(parameter: K, value: TableParameters[K]) => void;
+  applyDesign: (updates: Partial<TableParameters>) => void;
   calculatePrice: () => number;
   saveDesign: (name: string, description?: string) => SavedDesign;
   loadDesign: (id: string) => void;
@@ -67,6 +56,11 @@ export const useTableStore = create<TableState>()(
         }));
       },
       
+      // 同一次设计中的材质、颜色和尺寸一起更新。
+      applyDesign: (updates) => set((state) => ({
+        parameters: { ...state.parameters, ...updates },
+      })),
+
       // 计算价格
       calculatePrice: () => {
         const { parameters } = get();

@@ -18,24 +18,8 @@ export function TableModel() {
   const plasticColor = useTableStore((state) => state.parameters.plasticColor);
   const roundedCorners = useTableStore((state) => state.parameters.roundedCorners);
   
-  // 将所有参数合并供其他函数使用
-  const parameters = {
-    tableWidth,
-    tableLength,
-    tableThickness,
-    legHeight,
-    legWidth,
-    legMinWidth,
-    legTiltAngle,
-    material,
-    plasticColor,
-    roundedCorners
-  };
-
-  console.log('TableModel重新渲染，roundedCorners =', roundedCorners);
-
   const { camera, size } = useThree();
-  const controls = useThree((state) => state.controls) as any;
+  const controls = useThree((state) => state.controls) as { target: THREE.Vector3; update: () => void } | null;
 
   // 处理相机偏移，使模型偏左（避开右侧的参数面板）
   useEffect(() => {
@@ -176,7 +160,6 @@ export function TableModel() {
 
   // 创建带圆角的桌面几何体
   const tableGeometry = useMemo(() => {
-    console.log('重新计算桌面几何体，roundedCorners =', roundedCorners);
     // 将参数转换为适合Three.js的单位
     const width = tableWidth / 100;
     const length = tableLength / 100;
