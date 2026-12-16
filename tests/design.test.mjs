@@ -35,6 +35,7 @@ test('only the server sets the model, API key, instructions and output format', 
   assert.equal(payload.stream, false);
   assert.equal(payload.response_format.type, 'json_object');
   assert.match(payload.messages[0].content, /"tableLength":140/);
+  assert.ok(!payload.messages[0].content.includes(parameters.plasticColor));
   assert.deepEqual(payload.messages.slice(1), [...history, { role: 'user', content: request.prompt }]);
 });
 
@@ -104,4 +105,21 @@ test('Netlify answers Pages preflights and rejects other origins and media types
   const badRequest = await call('POST', pages);
   assert.equal(badRequest.status, 400);
   assert.equal(badRequest.headers.get('Access-Control-Allow-Origin'), pages);
+});
+
+test('only Zhipu model overload triggers one call to the free backup', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => completion({ tableLength: 150 }));
+  const busy = code => Response.json({ error: { code } }, { status: 429 });
+  fetch.mock.mockImplementationOnce(async () => busy('1305'));
+  assert.equal((await design(body, key)).status, 200);
+  const requests = fetch.mock.calls.map(call => JSON.parse(call.arguments[1].body));
+  assert.deepEqual(requests.map(r => r.model), ['glm-4.7-flash', 'glm-4-flash-250414']);
+  assert.equal(requests[1].thinking, undefined);
+  assert.deepEqual(requests[1].messages, requests[0].messages);
+  fetch.mock.mockImplementation(async () => busy(1302));
+  assert.equal((await design(body, key)).status, 429);
+  assert.equal(fetch.mock.calls.length, 3);
+  fetch.mock.mockImplementation(async () => busy(1305));
+  assert.equal((await design(body, key)).status, 429);
+  assert.equal(fetch.mock.calls.length, 5);
 });

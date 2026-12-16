@@ -24,7 +24,7 @@ npm run preview
 ## 请求流程
 
 - 本机开发和预览使用 Vite 中间件。线上前端调用独立的 [Netlify 项目](https://app.netlify.com/projects/meshrare-table-zyyerin) 的 `/api/table-design`。两者共用 `server/design.ts`。
-- 发送时会把本次描述、最近三轮成功对话和当前桌子参数提交给智谱。只使用 [GLM-4.7-Flash](https://docs.bigmodel.cn/cn/guide/start/pricing)，不会切换到付费模型。
+- 发送时会把本次描述、最近三轮成功对话和当前桌子参数提交给智谱。优先使用 GLM-4.7-Flash。仅在智谱返回模型过载（429 / 1305）时用 GLM-4-Flash-250414 重试一次。[两款模型均列为免费](https://docs.bigmodel.cn/cn/guide/start/pricing)。
 - 服务端请求 JSON 格式的说明和参数改动。前后端共用 `src/types.ts` 校验材质、颜色和滑块取值。调用失败、返回值无效或等待期间手动修改参数时，保留设计及输入，允许重试。
 - 线上函数允许来源 `https://zyyerin.github.io`，按 IP 和域名限制每分钟 20 次请求。来源限制用于浏览器跨域访问，不能代替用户身份验证。
 

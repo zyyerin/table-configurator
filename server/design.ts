@@ -10,14 +10,16 @@ const rules = Object.entries(dimensions).map(([key, [name, min, max, step, unit]
   `${key} ${name} ${min}–${max} ${unit}，步长 ${step}`).join('\n');
 
 function systemPrompt(parameters: TableParameters) {
+  const current = { ...parameters, plasticColor: parameters.material === 'plastic' ? parameters.plasticColor : undefined };
   return `你是 MeshRare 的桌子设计助手。只回答桌子定制相关问题。基于当前参数理解相对修改，以当前参数为准。
 只返回一个 JSON 对象，例如 {"reply":"已把桌面加长到 150 厘米。","updates":{"tableLength":150}}。
 reply 用一两句简短中文说明实际变化。updates 只含要改的字段，数值用调整后的绝对值，不带单位。
 纯咨询、无须更改、无法支持或需澄清时，说明原因并返回空 updates 对象。不要虚构材质和功能。
 ${rules}
 material 可选值与含义为 ${JSON.stringify(materials)}。
-plasticColor 仅适用于 plastic，格式为 #RRGGBB。只指定颜色时切换到 plastic 并设置颜色。
-当前参数为 ${JSON.stringify(parameters)}`;
+plasticColor 仅适用于 plastic，格式为 #RRGGBB。用户指定颜色且未要求金属时，必须同时返回 material 和对应的新 plasticColor。
+例如“蓝色塑料”返回 {"reply":"已换成蓝色塑料。","updates":{"material":"plastic","plasticColor":"#0055FF"}}。红色用 #FF0000，绿色用 #008844，其他颜色按描述选择。
+当前参数为 ${JSON.stringify(current)}`;
 }
 
 function validHistory(history: unknown): history is DesignMessage[] {
@@ -45,27 +47,39 @@ export async function design(body: string, apiKey?: string) {
   }
   if (!apiKey?.trim()) return error(503, '设计助手尚未配置，请先手动调整参数。');
 
-  let response: Response;
-  try {
-    response = await fetch(endpoint, {
+  const signal = AbortSignal.timeout(20_000);
+  const { parameters, history, prompt } = data;
+  const request = (model: 'glm-4.7-flash' | 'glm-4-flash-250414') =>
+    fetch(endpoint, {
       method: 'POST',
       headers: { Authorization: `Bearer ${apiKey.trim()}`, 'Content-Type': 'application/json' },
       redirect: 'error',
-      signal: AbortSignal.timeout(20_000),
+      signal,
       body: JSON.stringify({
-        model: 'glm-4.7-flash',
-        thinking: { type: 'disabled' },
+        model,
+        thinking: model === 'glm-4.7-flash' ? { type: 'disabled' } : undefined,
         response_format: { type: 'json_object' },
         stream: false,
         temperature: 0.2,
         max_tokens: 450,
         messages: [
-          { role: 'system', content: systemPrompt(data.parameters) },
-          ...data.history.map(({ role, content }) => ({ role, content })),
-          { role: 'user', content: data.prompt.trim() },
+          { role: 'system', content: systemPrompt(parameters) },
+          ...history.map(({ role, content }) => ({ role, content })),
+          { role: 'user', content: prompt.trim() },
         ],
       }),
     });
+
+  let response: Response;
+  try {
+    response = await request('glm-4.7-flash');
+    // Only model overload warrants one retry. Respect account and concurrency limits.
+    if (response.status === 429) {
+      const payload = await response.json().catch(() => null);
+      if (isObject(payload) && isObject(payload.error) && String(payload.error.code) === '1305') {
+        response = await request('glm-4-flash-250414');
+      }
+    }
   } catch (cause) {
     return cause instanceof Error && cause.name === 'TimeoutError'
       ? error(504, '智谱响应超时，请重试。')
