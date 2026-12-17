@@ -1,4 +1,5 @@
 import { design, maxBodyBytes } from '../../server/design.ts';
+import { netlifyLedger } from '../../server/netlifyLedger.ts';
 
 export const config = {
   path: '/api/table-design',
@@ -26,7 +27,9 @@ export default async (request: Request) => {
     return new Response(null, { headers, status: 413 });
   }
 
-  const response = await design(await request.text(), process.env.ZHIPU_API_KEY);
+  const response = await design(await request.text(), process.env.ZHIPU_API_KEY, process.env.ZHIPU_MODEL, {
+    store: netlifyLedger, password: process.env.ZHIPU_TRIAL_PASSWORD,
+  });
   for (const [key, value] of Object.entries(headers)) response.headers.set(key, value);
   return response;
 };

@@ -1,13 +1,16 @@
 export const dimensions = {
   tableWidth: ['桌子宽度', 40, 120, 1, 'cm'],
   tableLength: ['桌子长度', 80, 200, 1, 'cm'],
-  legHeight: ['桌腿高度', 60, 90, 1, 'cm'],
-  legWidth: ['桌腿宽度', 2, 10, 1, 'cm'],
-  legMinWidth: ['桌腿底部宽度', 1, 8, 0.5, 'cm'],
-  legTiltAngle: ['桌腿倾斜角度', 0, 30, 1, '°'],
+  // 保留旧设计和 AI 接口中的字段名，数值表示地面到桌面上表面的高度。
+  legHeight: ['整桌高度', 35, 90, 1, 'cm'],
+  legWidth: ['桌腿顶部直径', 2, 10, 1, 'cm'],
+  legMinWidth: ['桌腿底部直径', 1, 8, 0.5, 'cm'],
+  legTiltAngle: ['桌腿外倾角度', 0, 30, 1, '°'],
   tableThickness: ['桌面厚度', 2, 8, 0.1, 'cm'],
   roundedCorners: ['桌面圆角', 5, 95, 1, '%'],
 } as const;
+
+export const DINING_HEIGHT = 60; // cm，按桌面上表面高度选择参照物
 
 export const materials = {
   titanium: '钛金属',
@@ -30,6 +33,12 @@ export interface DesignMessage {
 export interface DesignResponse {
   reply: string;
   updates: Partial<TableParameters>;
+}
+
+export const trialLimit = 10;
+export interface TrialStatus {
+  remaining: number;
+  unlocked: boolean;
 }
 
 export const promptLimit = 600;

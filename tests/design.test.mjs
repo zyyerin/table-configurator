@@ -22,7 +22,7 @@ test('only the server sets the model, API key, instructions and output format', 
   const history = [{ role: 'user', content: '长度140' }, { role: 'assistant', content: '已调整' }];
   const updates = { tableLength: 150, legMinWidth: 2.5, tableThickness: 3.2 };
   const fetch = t.mock.method(globalThis, 'fetch', async () => completion(updates));
-  const input = { ...request, history, model: 'other', stream: true };
+  const input = { ...request, history, model: 'glm-5.3-flash', stream: true };
   const response = await design(JSON.stringify(input), key);
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { reply, updates });
@@ -37,6 +37,39 @@ test('only the server sets the model, API key, instructions and output format', 
   assert.match(payload.messages[0].content, /"tableLength":140/);
   assert.ok(!payload.messages[0].content.includes(parameters.plasticColor));
   assert.deepEqual(payload.messages.slice(1), [...history, { role: 'user', content: request.prompt }]);
+});
+
+test('only the configured Flash trial can enable reasoning and consume paid tokens', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => completion({ tableLength: 150 }));
+  const result = await design(body, key, 'glm-5.3-flash');
+  assert.deepEqual(await result.json(), { reply, updates: { tableLength: 150 } });
+  const payload = JSON.parse(fetch.mock.calls[0].arguments[1].body);
+  assert.equal(payload.model, 'glm-5.3-flash');
+  assert.equal(payload.thinking.type, 'enabled');
+  assert.equal(payload.reasoning_effort, 'low');
+  assert.equal(payload.max_tokens, 1024);
+  assert.equal(payload.response_format.type, 'json_object');
+  await design(body, key, 'glm-5.3');
+  assert.equal(JSON.parse(fetch.mock.calls[1].arguments[1].body).model, 'glm-4.7-flash');
+});
+
+test('Flash trial retries overload once with free 4.7 settings and respects other limits', async t => {
+  const busy = code => Response.json({ error: { code } }, { status: 429 });
+  const fetch = t.mock.method(globalThis, 'fetch', async () => completion({ tableLength: 150 }));
+  fetch.mock.mockImplementationOnce(async () => busy(1305));
+  assert.equal((await design(body, key, 'glm-5.3-flash')).status, 200);
+  const requests = fetch.mock.calls.map(call => JSON.parse(call.arguments[1].body));
+  assert.deepEqual(requests.map(r => r.model), ['glm-5.3-flash', 'glm-4.7-flash']);
+  assert.deepEqual(requests[1].messages, requests[0].messages);
+  assert.equal(requests[1].thinking.type, 'disabled');
+  assert.equal(requests[1].reasoning_effort, undefined);
+  assert.equal(requests[1].max_tokens, 450);
+  fetch.mock.mockImplementation(async () => busy('1302'));
+  assert.equal((await design(body, key, 'glm-5.3-flash')).status, 429);
+  assert.equal(fetch.mock.calls.length, 3);
+  fetch.mock.mockImplementation(async () => busy('1305'));
+  assert.equal((await design(body, key, 'glm-5.3-flash')).status, 429);
+  assert.equal(fetch.mock.calls.length, 5);
 });
 
 test('a color change and a question with no changes are both valid', async t => {
@@ -122,4 +155,85 @@ test('only Zhipu model overload triggers one call to the free backup', async t =
   fetch.mock.mockImplementation(async () => busy(1305));
   assert.equal((await design(body, key)).status, 429);
   assert.equal(fetch.mock.calls.length, 5);
+});
+
+async function testTableStore(t) {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const items = new Map();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: k => items.get(k) ?? null, setItem: (k, v) => items.set(k, v) },
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
+    else delete globalThis.localStorage;
+  });
+  const { useTableStore } = await import('../src/store/tableStore.ts');
+  const initial = useTableStore.getState();
+  t.after(() => useTableStore.setState(initial, true));
+  return useTableStore;
+}
+
+test('AI, the saved design, materials and pricing agree on overall height and outward tilt', async t => {
+  const useTableStore = await testTableStore(t);
+  const { tableLayout, tableProfile } = await import('../src/tableGeometry.ts');
+  const state = useTableStore.getState();
+  assert.equal(state.calculatePrice(), 12180);
+  const updates = { legHeight: 80, tableThickness: 5, legTiltAngle: 30 };
+  const fetch = t.mock.method(globalThis, 'fetch', async () => completion(updates));
+  const response = await design(JSON.stringify({
+    parameters: state.parameters, history: [], prompt: '桌高80厘米，桌面厚5厘米，桌腿向外倾斜30度',
+  }), key);
+  const prompt = JSON.parse(fetch.mock.calls[0].arguments[1].body).messages[0].content;
+  for (const label of ['整桌高度', '桌腿顶部直径', '桌腿底部直径', '桌腿外倾角度', '桌下净高']) {
+    assert.ok(prompt.includes(label));
+  }
+  assert.equal(response.status, 200);
+  state.applyDesign((await response.json()).updates);
+  const applied = useTableStore.getState().parameters;
+  const layout = tableLayout(tableProfile(applied.tableWidth, applied.tableLength, applied.roundedCorners), applied);
+  assert.equal(layout.clearance, 75);
+  assert.equal(applied.legTiltAngle, 30);
+  assert.equal(state.calculatePrice(), 15780);
+
+  const saved = state.saveDesign('倾斜桌腿');
+  for (const [material, price] of [['titanium', 23670], ['bronze', 19725], ['plastic', 10520]]) {
+    state.updateParameter('material', material);
+    assert.equal(state.calculatePrice(), price);
+  }
+  state.updateParameter('plasticColor', '#0055FF');
+  state.updateParameter('tableThickness', 8);
+  assert.equal(useTableStore.getState().parameters.legHeight, 80);
+  state.loadDesign(saved.id);
+  assert.deepEqual(useTableStore.getState().parameters, applied);
+  assert.equal(state.calculatePrice(), 15780);
+});
+
+test('AI can create, restore and resize a low coffee table with no extra parameters', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => completion({ legHeight: 45 }));
+  const response = await design(JSON.stringify({ ...request, prompt: '改成茶几' }), key);
+  const { updates } = await response.json();
+  assert.deepEqual(updates, { legHeight: 45 });
+  const prompt = JSON.parse(fetch.mock.calls[0].arguments[1].body).messages[0].content;
+  assert.match(prompt, /整桌高度 35–90 cm/);
+  assert.match(prompt, /沙发和书/);
+
+  const useTableStore = await testTableStore(t);
+  const { referenceLayout } = await import('../src/scaleLayout.ts');
+  const state = useTableStore.getState();
+  const current = () => useTableStore.getState().parameters;
+  state.applyDesign({ ...parameters, tableLength: 120, ...updates });
+  assert.equal(referenceLayout(current(), 20).dining, false);
+  assert.equal(state.calculatePrice(), 8580);
+  const saved = state.saveDesign('客厅茶几');
+  state.updateParameter('legHeight', 60);
+  assert.equal(referenceLayout(current(), 20).dining, true);
+  state.loadDesign(saved.id);
+  assert.equal(referenceLayout(current(), 20).dining, false);
+
+  fetch.mock.mockImplementation(async () => completion({ legHeight: 35 }));
+  const resized = await design(JSON.stringify({ ...request, parameters: current(), prompt: '降低到35厘米' }), key);
+  assert.deepEqual((await resized.json()).updates, { legHeight: 35 });
+  state.applyDesign({ legHeight: 35, tableLength: 80, tableWidth: 40, material: 'plastic' });
+  assert.equal(state.calculatePrice(), 5000);
 });
