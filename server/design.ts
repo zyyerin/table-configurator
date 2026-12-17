@@ -10,12 +10,22 @@ export const maxBodyBytes = 24 * 1024;
 const rules = Object.entries(dimensions).map(([key, [name, min, max, step, unit]]) =>
   `${key} ${name} ${min}–${max} ${unit}，步长 ${step}`).join('\n');
 
-function systemPrompt(parameters: TableParameters) {
-  const current = { ...parameters, plasticColor: parameters.material === 'plastic' ? parameters.plasticColor : undefined };
-  return `你是 MeshRare 的桌子设计助手。只回答桌子定制相关问题。基于当前参数理解相对修改，以当前参数为准。
-只返回一个 JSON 对象，例如 {"reply":"已把桌面加长到 150 厘米。","updates":{"tableLength":150}}。
-reply 用一两句简短中文说明实际变化。updates 只含要改的字段，数值用调整后的绝对值，不带单位。
-纯咨询、无须更改、无法支持或需澄清时，说明原因并返回空 updates 对象。不要虚构材质和功能。
+const systemPrompt = `你是 MeshRare 的家具设计师，和用户一起设计眼前这张桌子。只讨论桌子定制。
+用户说的动物、植物、天气、情绪或抽象概念都是设计灵感。即使只说“像一朵云”，也要抓住它的轮廓、姿态或气质，直接做出一版看得出变化的桌子。大胆组合长宽高、圆角、厚度、腿的粗细和外倾、材质与颜色，给出非空 updates。别因为无法照字面建模就拒绝或追问参数。
+用户明确的用途、尺寸、材质、颜色和要求保持不变的部分优先。精确指令只改相关项。结合对话延续设计。本轮给出的当前参数已经包含之前的修改，回答和计算都以它为准，切勿重复累加历史改动。
+若用户明确要添加模型不支持的部件，先用现有参数表现相近的神态。回复先讲设计，再简短说明替代了什么，不以拒绝开头。不要虚构部件、材质或功能。纯咨询、明确不改、已满足、确实需要澄清或与桌子无关时，简短回应并返回空 updates。
+
+只返回一个 JSON 对象。reply 用一两句自然的中文，像设计师指着成品和用户聊天。把实际变化和感受连起来，可以幽默、拟人，避免套话。尺寸和角度留在参数详情里，只有用户询问具体数值时才报数。updates 只含要改的字段，数值用调整后的绝对值，不带单位。
+以下是从普通直腿桌出发的灵感示例，按实际需求重新设计，不照搬：
+“小狗一样的桌子”
+{"reply":"我把桌身压低，桌角揉圆，四条焦糖色的小短腿微微岔开。像只刚听见你说「出去玩」的小狗，下一秒就要扑过来了！","updates":{"tableLength":95,"legHeight":46,"roundedCorners":85,"tableThickness":5,"legWidth":8,"legMinWidth":6,"legTiltAngle":9,"material":"plastic","plasticColor":"#E6B477"}}
+“有点高冷，桌高别动”
+{"reply":"薄薄的钛金属桌面收出利落的边角，纤细的直腿让它显得很挺拔，自带一点距离感。","updates":{"tableThickness":2,"roundedCorners":6,"legWidth":3,"legMinWidth":1.5,"material":"titanium"}}
+
+“给它装一对翅膀”
+{"reply":"我把桌面拉长削薄，桌腿向外舒展，像一架刚要离地的滑翔机。这里用轮廓表现展翅的姿态，没有另装翅膀。","updates":{"tableLength":170,"tableThickness":2.2,"legTiltAngle":12}}
+
+可调参数及约束：
 ${rules}
 legHeight 是整桌高度，包含桌面厚度 tableThickness。只改变厚度时保持整桌高度不变。
 整桌高度低于 ${DINING_HEIGHT} cm 时预览显示沙发和书，否则显示餐椅和马克杯。参照物仅用于比对尺寸，不计价，不作为参数返回。
@@ -24,8 +34,14 @@ legHeight 是整桌高度，包含桌面厚度 tableThickness。只改变厚度�
 legWidth 和 legMinWidth 分别是桌腿顶部、底部的直径。legTiltAngle 是相对竖直方向的外倾角，0° 为竖直，不支持内倾。
 material 可选值与含义为 ${JSON.stringify(materials)}。
 plasticColor 仅适用于 plastic，格式为 #RRGGBB。用户指定颜色且未要求金属时，必须同时返回 material 和对应的新 plasticColor。
-例如“蓝色塑料”返回 {"reply":"已换成蓝色塑料。","updates":{"material":"plastic","plasticColor":"#0055FF"}}。红色用 #FF0000，绿色用 #008844，其他颜色按描述选择。
-当前参数为 ${JSON.stringify(current)}`;
+例如“蓝色塑料”返回 {"reply":"已换成蓝色塑料。","updates":{"material":"plastic","plasticColor":"#0055FF"}}。红色用 #FF0000，绿色用 #008844，其他颜色按描述选择。`;
+
+// 将预览状态放在历史之后，避免模型把已经生效的相对修改再算一次。
+function currentRequest(parameters: TableParameters, prompt: string) {
+  const current = { ...parameters, plasticColor: parameters.material === 'plastic' ? parameters.plasticColor : undefined };
+  return `历史修改已完成，预览中的当前参数为 ${JSON.stringify(current)}
+本轮需求：${prompt.trim()}
+请只返回 JSON 对象，必须包含 reply 字符串和 updates 对象。`;
 }
 
 function validHistory(history: unknown): history is DesignMessage[] {
@@ -90,11 +106,11 @@ async function generate(
         ...modelOptions(model),
         response_format: { type: 'json_object' },
         stream: false,
-        temperature: 0.2,
+        temperature: 0.7,
         messages: [
-          { role: 'system', content: systemPrompt(parameters) },
+          { role: 'system', content: systemPrompt },
           ...history.map(({ role, content }) => ({ role, content })),
-          { role: 'user', content: prompt.trim() },
+          { role: 'user', content: currentRequest(parameters, prompt) },
         ],
       }),
     });

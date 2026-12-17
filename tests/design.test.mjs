@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { design, maxBodyBytes } from '../server/design.ts';
 import tableDesign from '../netlify/functions/table-design.ts';
+import { isDesign, isTable } from '../src/types.ts';
+import { changesDesign } from '../src/designSession.ts';
 
 const parameters = {
   tableWidth: 60, tableLength: 140, legHeight: 75, legWidth: 4, legMinWidth: 2,
@@ -13,8 +15,8 @@ const body = JSON.stringify(request);
 const key = 'test-only-key';
 const reply = '桌面已加长。';
 
-function completion(updates, finish_reason = 'stop') {
-  const message = { content: JSON.stringify({ reply, updates }) };
+function completion(updates, finish_reason = 'stop', text = reply) {
+  const message = { content: JSON.stringify({ reply: text, updates }) };
   return Response.json({ choices: [{ finish_reason, message }] });
 }
 
@@ -32,11 +34,17 @@ test('only the server sets the model, API key, instructions and output format', 
   assert.equal(options.headers.Authorization, 'Bearer ' + key);
   const payload = JSON.parse(options.body);
   assert.equal(payload.model, 'glm-4.7-flash');
+  assert.equal(payload.temperature, 0.7);
   assert.equal(payload.stream, false);
   assert.equal(payload.response_format.type, 'json_object');
-  assert.match(payload.messages[0].content, /"tableLength":140/);
-  assert.ok(!payload.messages[0].content.includes(parameters.plasticColor));
-  assert.deepEqual(payload.messages.slice(1), [...history, { role: 'user', content: request.prompt }]);
+  assert.equal(payload.messages[0].role, 'system');
+  assert.deepEqual(payload.messages.slice(1, -1), history);
+  const latest = payload.messages.at(-1);
+  assert.equal(latest.role, 'user');
+  assert.match(latest.content, /"tableLength":140/);
+  assert.ok(!latest.content.includes(parameters.plasticColor));
+  assert.ok(latest.content.includes(request.prompt));
+  assert.match(latest.content, /JSON.*reply.*updates/);
 });
 
 test('only the configured Flash trial can enable reasoning and consume paid tokens', async t => {
@@ -45,6 +53,7 @@ test('only the configured Flash trial can enable reasoning and consume paid toke
   assert.deepEqual(await result.json(), { reply, updates: { tableLength: 150 } });
   const payload = JSON.parse(fetch.mock.calls[0].arguments[1].body);
   assert.equal(payload.model, 'glm-5.3-flash');
+  assert.equal(payload.temperature, 0.7);
   assert.equal(payload.thinking.type, 'enabled');
   assert.equal(payload.reasoning_effort, 'low');
   assert.equal(payload.max_tokens, 1024);
@@ -78,6 +87,60 @@ test('a color change and a question with no changes are both valid', async t => 
     assert.deepEqual(await (await design(body, key)).json(), { reply, updates });
     fetch.mock.restore();
   }
+});
+
+test('creative examples in the actual system prompt are usable table designs', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => completion({}));
+  await design(JSON.stringify({ ...request, prompt: '像一朵云' }), key);
+  const { messages } = JSON.parse(fetch.mock.calls[0].arguments[1].body);
+  const examples = messages[0].content.split('\n')
+    .filter(line => line.startsWith('{'))
+    .map(line => JSON.parse(line));
+  assert.ok(examples.length >= 2);
+  for (const example of examples) {
+    assert.ok(isDesign(example));
+    assert.ok(isTable({ ...parameters, ...example.updates }));
+  }
+  assert.ok(examples.some(({ updates }) =>
+    updates.legHeight < parameters.legHeight && updates.legTiltAngle > 0 &&
+    updates.roundedCorners > parameters.roundedCorners && updates.material === 'plastic' && updates.plasticColor
+  ));
+  assert.ok(examples.some(({ updates }) =>
+    !('legHeight' in updates) && updates.legWidth < parameters.legWidth
+  ));
+});
+
+test('a creative design carries into an exact edit and a read-only follow-up', async t => {
+  const useTableStore = await testTableStore(t);
+  const history = [];
+  const fetch = t.mock.method(globalThis, 'fetch', async () => { throw new Error('unexpected retry'); });
+  async function turn(prompt, expectedReply, updates) {
+    const current = useTableStore.getState().parameters;
+    fetch.mock.mockImplementationOnce(async () => completion(updates, 'stop', expectedReply));
+    const response = await design(JSON.stringify({ prompt, parameters: current, history }), key);
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.deepEqual(result, { reply: expectedReply, updates });
+    const { messages } = JSON.parse(fetch.mock.calls.at(-1).arguments[1].body);
+    const visible = { ...current };
+    if (visible.material !== 'plastic') delete visible.plasticColor;
+    assert.deepEqual(messages.slice(1, -1), history);
+    assert.ok(messages.at(-1).content.includes(JSON.stringify(visible)));
+    assert.ok(messages.at(-1).content.includes(prompt));
+    history.push({ role: 'user', content: prompt });
+    history.push({ role: 'assistant', content: result.reply });
+    if (changesDesign(current, result.updates)) useTableStore.getState().applyDesign(result.updates);
+    return useTableStore.getState().parameters;
+  }
+
+  const puppy = await turn('保持桌高不变，让它像小狗', '桌角变圆，四条腿也像小狗一样岔开了。', {
+    roundedCorners: 80, legWidth: 7, legTiltAngle: 9, material: 'plastic', plasticColor: '#E8C89A',
+  });
+  assert.equal(puppy.legHeight, parameters.legHeight);
+  const longer = await turn('只加长 10 厘米', '小狗伸了个懒腰。', { tableLength: puppy.tableLength + 10 });
+  assert.deepEqual(longer, { ...puppy, tableLength: puppy.tableLength + 10 });
+  assert.equal(await turn('这张桌子适合几个人？', '四个人围坐刚好。', {}), longer);
+  assert.equal(fetch.mock.calls.length, 3);
 });
 
 test('reject invalid input before contacting Zhipu', async t => {
@@ -147,6 +210,7 @@ test('only Zhipu model overload triggers one call to the free backup', async t =
   assert.equal((await design(body, key)).status, 200);
   const requests = fetch.mock.calls.map(call => JSON.parse(call.arguments[1].body));
   assert.deepEqual(requests.map(r => r.model), ['glm-4.7-flash', 'glm-4-flash-250414']);
+  assert.equal(requests[1].temperature, 0.7);
   assert.equal(requests[1].thinking, undefined);
   assert.deepEqual(requests[1].messages, requests[0].messages);
   fetch.mock.mockImplementation(async () => busy(1302));
