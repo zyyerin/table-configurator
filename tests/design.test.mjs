@@ -44,7 +44,7 @@ test('only the server sets the model, API key, instructions and output format', 
   assert.match(latest.content, /"tableLength":140/);
   assert.ok(!latest.content.includes(parameters.plasticColor));
   assert.ok(latest.content.includes(request.prompt));
-  assert.match(latest.content, /JSON.*reply.*updates/);
+  assert.match(latest.content, /JSON.*updates.*reply/);
 });
 
 test('only the configured Flash trial can enable reasoning and consume paid tokens', async t => {
