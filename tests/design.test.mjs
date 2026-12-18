@@ -273,7 +273,10 @@ test('AI, the saved design, materials and pricing agree on overall height and ou
   assert.equal(state.calculatePrice(), 15780);
 });
 
-test('AI can create, restore and resize a low coffee table with no extra parameters', async t => {
+test('AI and restored designs select all four scenes by height alone', async t => {
+  // 存档使用毫秒时间戳作为 ID。模拟依次保存，避免多次同步调用落在同一毫秒。
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => ++now);
   const fetch = t.mock.method(globalThis, 'fetch', async () => completion({ legHeight: 45 }));
   const response = await design(JSON.stringify({ ...request, prompt: '改成茶几' }), key);
   const { updates } = await response.json();
@@ -281,19 +284,34 @@ test('AI can create, restore and resize a low coffee table with no extra paramet
   const prompt = JSON.parse(fetch.mock.calls[0].arguments[1].body).messages[0].content;
   assert.match(prompt, /整桌高度 35–90 cm/);
   assert.match(prompt, /沙发和书/);
+  assert.match(prompt, /50–59 cm 是双铃闹钟和一双拖鞋/);
+  assert.match(prompt, /86 cm 起是吧台椅和高脚酒杯/);
 
   const useTableStore = await testTableStore(t);
   const { referenceLayout } = await import('../src/scaleLayout.ts');
   const state = useTableStore.getState();
   const current = () => useTableStore.getState().parameters;
   state.applyDesign({ ...parameters, tableLength: 120, ...updates });
-  assert.equal(referenceLayout(current(), 20).dining, false);
+  assert.equal(referenceLayout(current(), 20).scene, 'lounge');
   assert.equal(state.calculatePrice(), 8580);
   const saved = state.saveDesign('客厅茶几');
   state.updateParameter('legHeight', 60);
-  assert.equal(referenceLayout(current(), 20).dining, true);
+  assert.equal(referenceLayout(current(), 20).scene, 'dining');
   state.loadDesign(saved.id);
-  assert.equal(referenceLayout(current(), 20).dining, false);
+  assert.equal(referenceLayout(current(), 20).scene, 'lounge');
+
+  for (const [name, height, scene] of [['边几', 55, 'side'], ['高桌', 90, 'bar']]) {
+    fetch.mock.mockImplementation(async () => completion({ legHeight: height }));
+    const result = await design(JSON.stringify({ ...request, parameters: current(), prompt: '改成' + name }), key);
+    const { updates } = await result.json();
+    assert.deepEqual(updates, { legHeight: height });
+    state.applyDesign(updates);
+    assert.equal(referenceLayout(current(), 20).scene, scene);
+    const record = state.saveDesign(name);
+    state.updateParameter('legHeight', 75);
+    state.loadDesign(record.id);
+    assert.equal(referenceLayout(current(), 20).scene, scene);
+  }
 
   fetch.mock.mockImplementation(async () => completion({ legHeight: 35 }));
   const resized = await design(JSON.stringify({ ...request, parameters: current(), prompt: '降低到35厘米' }), key);

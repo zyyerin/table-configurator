@@ -20,77 +20,7 @@ body {
   margin: 0;
 }
 
-/* Custom slider styles */
-@layer base {
-  input[type="range"] {
-    @apply appearance-none h-1 rounded;
-    background: #e5e7eb;
-  }
-
-  input[type="range"]::-webkit-slider-thumb {
-    @apply appearance-none w-4 h-4 rounded bg-black cursor-pointer;
-  }
-
-  input[type="range"]::-moz-range-thumb {
-    @apply appearance-none w-4 h-4 rounded bg-black cursor-pointer border-0;
-  }
-
-  input[type="range"]:focus {
-    @apply outline-none;
-  }
-
-  input[type="range"]::-webkit-slider-runnable-track {
-    @apply rounded;
-  }
-
-  input[type="range"]::-moz-range-track {
-    @apply rounded;
-  }
-}
-
-/* Dynamic slider background update */
 @layer components {
-  .range-slider {
-    @apply appearance-none h-1 rounded;
-    background: #e5e7eb;
-  }
-  
-  .range-slider::-webkit-slider-thumb {
-    @apply appearance-none w-4 h-4 rounded bg-black cursor-pointer;
-    position: relative;
-    z-index: 2;
-  }
-  
-  .range-slider::-moz-range-thumb {
-    @apply appearance-none w-4 h-4 rounded bg-black cursor-pointer border-0;
-    position: relative;
-    z-index: 2;
-  }
-  
-  .range-slider:focus {
-    @apply outline-none;
-  }
-
-  /* Container for slider and track */
-  .slider-container {
-    @apply relative;
-  }
-
-  /* Track styles */
-  .slider-track {
-    @apply absolute top-1/2 left-0 h-1 bg-black rounded pointer-events-none;
-    transform: translateY(50%);
-  }
-
-  /* Range track styles */
-  .range-slider::-webkit-slider-runnable-track {
-    @apply rounded;
-  }
-
-  .range-slider::-moz-range-track {
-    @apply rounded;
-  }
-  
   /* Chat interface animations */
   @keyframes fadeIn {
     from {
@@ -151,75 +81,107 @@ body {
     @apply bg-white rounded shadow-sm;
   }
 
-  /* Param panel sliders */
-  .param-slider {
-    -webkit-appearance: none;
-    appearance: none;
+  .parameter-list,
+  .parameter-list section {
+    display: flex;
+    flex-direction: column;
+    gap: clamp(8px, calc(10vh - 64px), 34px);
+  }
+
+  .parameter-list { padding: 3px 4px 6px; }
+  .parameter-list section,
+  .parameter-row { flex: none; }
+
+  .parameter-control {
+    position: relative;
+    display: grid;
+    align-items: center;
+    height: 24px;
+    margin-top: clamp(0px, calc(2vh - 15px), 5px);
+    border-radius: 6px;
+  }
+
+  .parameter-track {
+    position: relative;
+    margin: 0 9px;
+    height: 4px;
+    background: #e6eaf0;
+    border-radius: 999px;
+    pointer-events: none;
+  }
+
+  .height-band {
+    position: absolute;
+    inset-block: -4px;
+    background: #e6effe;
+    border-radius: 4px;
+    transition: background-color 150ms ease;
+  }
+
+  .height-band[data-active="true"] { background: #b3d2ff; }
+
+  .parameter-fill {
+    position: absolute;
+    inset: 0 auto 0 0;
+    border-radius: inherit;
+    background: var(--primary-color);
+    transition: width var(--travel, 180ms) ease-out;
+  }
+
+  .parameter-thumb {
+    position: absolute;
+    top: 50%;
+    width: 14px;
+    height: 14px;
+    border: 2px solid var(--primary-color);
+    border-radius: 50%;
+    background: white;
+    box-shadow: 0 1px 4px #1e40af2e;
+    transform: translate(-50%, -50%);
+    transition: left var(--travel, 180ms) ease-out, transform 120ms ease, box-shadow 100ms ease;
+  }
+
+  .parameter-control input {
+    position: absolute;
+    inset: 0;
     width: 100%;
-    height: 6px;
-    border-radius: 9999px;
-    outline: none;
-    cursor: pointer;
-    /* filled portion is primary color, unfilled is gray-200 */
-    background: linear-gradient(
-      to right,
-      var(--primary-color) 0%,
-      var(--primary-color) var(--pct, 50%),
-      #e5e7eb var(--pct, 50%),
-      #e5e7eb 100%
-    );
-    transition: background 0s; /* updated instantly on drag */
-  }
-
-  .param-slider::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 18px;
-    height: 18px;
-    border-radius: 50%;
-    background: #000000;
-    border: none;
-    box-shadow: 0 1px 4px rgba(0,0,0,0.18);
+    height: 100%;
+    margin: 0;
+    opacity: 0;
     cursor: grab;
-    transition: transform 0.15s ease, box-shadow 0.15s ease;
+    touch-action: none;
   }
 
-  .param-slider::-webkit-slider-thumb:hover {
-    transform: scale(1.15);
-    box-shadow: 0 2px 8px rgba(0,0,0,0.22);
-  }
-
-  .param-slider::-webkit-slider-thumb:active {
-    cursor: grabbing;
-    transform: scale(1.2);
-    box-shadow: 0 3px 12px rgba(0,0,0,0.28);
-  }
-
-  .param-slider::-moz-range-thumb {
-    width: 18px;
-    height: 18px;
-    border-radius: 50%;
-    background: #000000;
-    border: none;
-    box-shadow: 0 1px 4px rgba(0,0,0,0.18);
-    cursor: grab;
-    transition: transform 0.15s ease, box-shadow 0.15s ease;
-  }
-
-  .param-slider::-moz-range-thumb:active {
-    cursor: grabbing;
-    transform: scale(1.2);
-  }
-
-  .param-slider::-moz-range-track {
-    background: transparent;
-    border-radius: 9999px;
-  }
-
-  .param-slider:focus-visible {
+  .parameter-control:has(:focus-visible) {
     outline: 2px solid var(--primary-color);
-    outline-offset: 2px;
-    border-radius: 9999px;
+    outline-offset: 1px;
+  }
+
+  .parameter-control:hover .parameter-thumb {
+    transform: translate(-50%, -50%) scale(1.1);
+  }
+
+  .parameter-control:active .parameter-thumb {
+    box-shadow: 0 0 0 5px #3b82f624;
+  }
+
+  .parameter-control input:active { cursor: grabbing; }
+  .parameter-control[data-settling="true"] { --travel: 125ms; }
+  .parameter-control[data-moving="true"] { --travel: 0ms; }
+
+  @keyframes hintAppear { from { opacity: 0; } to { opacity: 1; } }
+  .parameter-hint { animation: hintAppear 150ms ease; }
+
+  @keyframes priceChange {
+    0% { opacity: 0; }
+    10%, 80% { opacity: 1; }
+    100% { opacity: 0; }
+  }
+  .price-change { animation: priceChange 1.5s ease both; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .parameter-control *, .parameter-hint { transition: none !important; }
+    .price-change, .parameter-hint { animation: none; }
   }
 }
 

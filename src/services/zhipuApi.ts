@@ -1,4 +1,4 @@
-import { historyLimit, isDesign, isObject, type DesignMessage, type TableParameters, type TrialStatus } from '../types';
+import { historyLimit, isDesign, type DesignMessage, type TableParameters } from '../types';
 
 const endpoint = import.meta.env.DEV || ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
   ? '/api/table-design'
@@ -19,19 +19,13 @@ function visitorId() {
   }
 }
 
-function readStatus(data: unknown): TrialStatus | undefined {
-  if (!isObject(data) || !isObject(data.trial)) return;
-  const { remaining, unlocked } = data.trial;
-  if (typeof remaining === 'number' && typeof unlocked === 'boolean') return { remaining, unlocked };
-}
-
-async function post(body: object, signal = AbortSignal.timeout(25_000)) {
+async function post(body: object) {
   const id = visitorId();
   try {
     return await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal,
+      signal: AbortSignal.timeout(25_000),
       body: JSON.stringify({ ...body, visitorId: id }),
     });
   } catch {
@@ -39,22 +33,14 @@ async function post(body: object, signal = AbortSignal.timeout(25_000)) {
   }
 }
 
-export async function getTrialStatus(signal: AbortSignal) {
-  const response = await post({ action: 'status' }, signal);
-  return response.ok ? readStatus(await response.json()) : undefined;
-}
-
 export async function generateTableDesign(
-  prompt: string, history: DesignMessage[], parameters: TableParameters,
-  onStatus: (trial: TrialStatus) => void, password?: string,
+  prompt: string, history: DesignMessage[], parameters: TableParameters, password?: string,
 ) {
   const response = await post({
     prompt, parameters, password,
     history: history.slice(-historyLimit).map(({ role, content }) => ({ role, content })),
   });
   const data = await response.json().catch(() => null);
-  const status = readStatus(data);
-  if (status) onStatus(status);
   if (data?.passwordRequired) throw new PasswordRequired(data.error);
   if (response.status === 429) throw new Error('请求频繁，请稍后重试。');
   if (!response.ok || !isDesign(data)) {

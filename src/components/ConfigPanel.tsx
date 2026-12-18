@@ -1,10 +1,13 @@
 import { useState, useRef, useEffect } from 'react';
 import { ArrowLeft, ArrowRight, Sparkles, Bot, Settings, X, Share2, ChevronDown, ChevronUp } from 'lucide-react';
 import { useTableStore } from '../store/tableStore';
-import { generateTableDesign, getTrialStatus, PasswordRequired } from '../services/zhipuApi';
+import { generateTableDesign, PasswordRequired } from '../services/zhipuApi';
 import {
-  dimensions, materials, promptLimit, type Dimension, type TableParameters, type TrialStatus,
+  dimensions, materials, promptLimit, trialEndedMessage, type Dimension, type TableParameters,
 } from '../types';
+import { ParameterSlider } from './ParameterSlider';
+import { PriceSummary } from './PriceBreakdown';
+import { estimate, materialPrice, signedYuan } from '../pricing';
 import { TrialPasswordDialog } from './TrialPasswordDialog';
 import { SaveDesignDialog } from './SaveDesignDialog';
 import { SavedDesignsDrawer } from './SavedDesignsDrawer';
@@ -14,6 +17,11 @@ import type { TablePreset } from '../presets';
 import {
   appendMessages, changesDesign, clearConversation, restoreDesign, startSession, switchPreset, type ChatMessage,
 } from '../designSession';
+
+const dimensionGroups = [
+  { name: '桌面', fields: ['tableLength', 'tableWidth', 'tableThickness', 'roundedCorners'] },
+  { name: '桌腿', fields: ['legWidth', 'legMinWidth', 'legTiltAngle'] },
+] as const;
 
 function describeUpdates(updates: Partial<TableParameters>) {
   const rows = [];
@@ -77,21 +85,14 @@ function ChatMessageBubble({ message, timestamp }: { message: ChatMessage; times
 }
 
 export function ConfigPanel() {
-  const [trial, setTrial] = useState<TrialStatus>();
   const [passwordDialog, setPasswordDialog] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    getTrialStatus(controller.signal)
-      .then(status => setTrial(current => current ?? status))
-      .catch(() => { /* 首次发送时由服务端再次核对。 */ });
-    return () => controller.abort();
-  }, []);
-
   const [prompt, setPrompt] = useState('');
   const [pending, setPending] = useState<ChatMessage | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const { parameters, updateParameter: setParameter, applyDesign, calculatePrice } = useTableStore();
+  const [error, setError] = useState<Error | null>(null);
+  const { parameters, updateParameter: setParameter, applyDesign } = useTableStore();
+  const [sliding, setSliding] = useState(false);
+  const quote = estimate(parameters);
   const [session, setSession] = useState(() => startSession(parameters));
   const [browsing, setBrowsing] = useState(false);
   const isLoading = !!pending;
@@ -148,17 +149,13 @@ export function ConfigPanel() {
     if (!content || isLoading) return;
 
     setPasswordError(null);
-    if (!password && trial?.remaining === 0 && !trial.unlocked) {
-      setPasswordDialog(true);
-      return;
-    }
     setPasswordDialog(false);
     const request: ChatMessage = { role: 'user', content, timestamp: new Date() };
     setError(null);
     setBrowsing(false);
     setPending(request);
     try {
-      const { reply, updates } = await generateTableDesign(content, session.current.messages, parameters, setTrial, password);
+      const { reply, updates } = await generateTableDesign(content, session.current.messages, parameters, password);
       if (useTableStore.getState().parameters !== parameters) {
         throw new Error('桌子参数已手动调整，请按当前设计重新发送。');
       }
@@ -171,12 +168,11 @@ export function ConfigPanel() {
       }));
       setPrompt('');
     } catch (error) {
-      if (error instanceof PasswordRequired) {
-        setPasswordError(password ? error.message : null);
+      if (password && error instanceof PasswordRequired) {
+        setPasswordError(error.message);
         setPasswordDialog(true);
-        return;
       }
-      setError(error instanceof Error ? error.message : '生成设计建议时出错，请重试。');
+      setError(error instanceof Error ? error : new Error('生成设计建议时出错，请重试。'));
     } finally {
       setPending(null);
     }
@@ -198,16 +194,6 @@ export function ConfigPanel() {
       chatHistoryRef.current.scrollTop = chatHistoryRef.current.scrollHeight;
     }
   }, [session.transcript, pending, showGallery, isParametersPanelOpen]);
-
-  // 格式化价格显示
-  const formatPrice = (price: number) => {
-    return new Intl.NumberFormat('ja-JP', {
-      style: 'currency',
-      currency: 'JPY',
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
-    }).format(price);
-  };
 
   // 格式化时间
   const formatTime = (date: Date) => {
@@ -244,6 +230,11 @@ export function ConfigPanel() {
   const lastMessage = messages[messages.length - 1];
   const matchesDesign = lastMessage?.appliedTo === parameters;
 
+  const renderSlider = (field: Dimension) => (
+    <ParameterSlider key={field} field={field} value={parameters[field]}
+      onChange={updateParameter} onSliding={setSliding} />
+  );
+
   // 处理分享按钮点击
   const handleOpenShareDialog = () => {
     setIsShareDialogOpen(true);
@@ -257,11 +248,6 @@ export function ConfigPanel() {
           {isParametersPanelOpen ? '参数设置' : '桌子设计小助手'}
         </h2>
         <div className="flex items-center gap-2">
-          {!isParametersPanelOpen && trial && (
-            <span role="status" className="text-xs text-gray-500" title="每个浏览器累计 10 次 AI 试用">
-              {trial.unlocked ? '本月已解锁' : trial.remaining ? `AI 剩余 ${trial.remaining} 次` : '需试用密码'}
-            </span>
-          )}
           {isParametersPanelOpen ? (
             <button
               aria-label="关闭参数设置"
@@ -302,14 +288,15 @@ export function ConfigPanel() {
           /* ================================
                    PARAMETERS PANEL
              ================================ */
-          <div className="flex flex-col h-full animate-fade-in pb-4">
+          <div className="flex flex-col h-full">
             {/* Tabs Header */}
-            <div className="flex p-1 bg-gray-100/80 rounded-lg mb-4 flex-shrink-0">
+            <div className="flex p-1 bg-gray-100/80 rounded-lg mb-3 flex-shrink-0">
               <button
                 className={`flex-1 py-2 text-sm font-medium rounded-md transition-all ${activeTab === 'dimensions'
                     ? 'bg-white text-gray-900 shadow-sm'
                     : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50/50'
                   }`}
+                aria-pressed={activeTab === 'dimensions'}
                 onClick={() => setActiveTab('dimensions')}
               >
                 尺寸
@@ -319,6 +306,7 @@ export function ConfigPanel() {
                     ? 'bg-white text-gray-900 shadow-sm'
                     : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50/50'
                   }`}
+                aria-pressed={activeTab === 'materials'}
                 onClick={() => setActiveTab('materials')}
               >
                 材料
@@ -327,51 +315,47 @@ export function ConfigPanel() {
 
             {/* Tab Content */}
             {activeTab === 'dimensions' && (
-              <div className="space-y-5 animate-fade-in pr-2">
-                {(Object.keys(dimensions) as Dimension[]).map(key => {
-                  const [name, min, max, step, unit] = dimensions[key];
-                  return (
-                    <div key={key}>
-                      <div className="flex justify-between mb-1.5">
-                        <label htmlFor={key} className="text-sm font-medium text-gray-600">{name}</label>
-                        <span className="text-sm font-bold text-[color:var(--primary-color)]">
-                          {parameters[key]}{unit === 'cm' ? ' cm' : unit}
-                        </span>
-                      </div>
-                      <input
-                        id={key}
-                        type="range"
-                        className="param-slider"
-                        min={min} max={max} step={step}
-                        value={parameters[key]}
-                        onChange={e => updateParameter(key, Number(e.target.value))}
-                      />
-                    </div>
-                  );
-                })}
+              <div className="parameter-list min-h-0 overflow-y-auto scrollbar-thin">
+                {renderSlider('legHeight')}
+                {dimensionGroups.map(group => (
+                  <section key={group.name}>
+                    <h3 className="flex items-center gap-3 text-xs font-semibold text-slate-500">
+                      {group.name}<span className="h-px flex-1 bg-slate-100" />
+                    </h3>
+                    {group.fields.map(renderSlider)}
+                  </section>
+                ))}
               </div>
             )}
 
             {activeTab === 'materials' && (
-              <div className="space-y-3 animate-fade-in pr-2">
+              <div className="min-h-0 overflow-y-auto scrollbar-thin space-y-3 pr-2">
                 {([
                   { id: 'titanium', name: '钛金属 (Titanium)', desc: '轻量、高强度、现代感' },
                   { id: 'bronze', name: '青铜 (Bronze)', desc: '古典、高档、温暖' },
                   { id: 'plastic', name: '塑料 (Plastic)', desc: '轻便、实惠、多色选择' },
                   { id: 'stainless_steel', name: '不锈钢 (Stainless Steel)', desc: '耐用、现代、易清洁' }
-                ] as const).map((mat) => (
-                  <div
-                    key={mat.id}
-                    className={`p-3 rounded-xl cursor-pointer transition-all ${parameters.material === mat.id
-                        ? 'bg-blue-50/50 border-2 border-[color:var(--primary-color)] shadow-sm'
-                        : 'border border-gray-200 hover:border-[color:var(--primary-color)] hover:bg-gray-50'
+                ] as const).map(mat => {
+                  const selected = parameters.material === mat.id;
+                  const delta = materialPrice(quote.subtotal, mat.id).total - quote.total;
+                  return (
+                    <button type="button" key={mat.id} aria-pressed={selected}
+                      className={`w-full p-3 rounded-xl text-left border transition-colors ${selected
+                        ? 'bg-blue-50/50 border-blue-500 ring-1 ring-inset ring-blue-500'
+                        : 'border-gray-200 hover:border-blue-300 hover:bg-gray-50'
                       }`}
-                    onClick={() => updateParameter('material', mat.id)}
-                  >
-                    <div className="font-semibold text-gray-800">{mat.name}</div>
-                    <div className="text-xs text-gray-500 mt-1">{mat.desc}</div>
-                  </div>
-                ))}
+                      onClick={() => updateParameter('material', mat.id)}
+                    >
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-gray-800">{mat.name}</span>
+                        <span className={`text-xs font-medium tabular-nums ${selected ? 'text-blue-600' : 'text-slate-600'}`}>
+                          {selected ? '当前选择' : delta === 0 ? '同价' : signedYuan(delta)}
+                        </span>
+                      </span>
+                      <span className="block text-xs text-gray-500 mt-1">{mat.desc}</span>
+                    </button>
+                  );
+                })}
 
                 {/* 塑料颜色选择器，仅在选择塑料材质时显示 */}
                 {parameters.material === 'plastic' && (
@@ -450,7 +434,20 @@ export function ConfigPanel() {
               ))}
             </div>
 
-            {error && <div role="alert" className="text-red-600 text-xs font-medium">{error}</div>}
+            {error instanceof PasswordRequired ? (
+              <div className="flex items-center justify-between gap-2 rounded-lg bg-gray-50 px-3 py-2 text-xs leading-5">
+                <span role="alert" className="text-gray-700">{trialEndedMessage}</span>
+                <button type="button" className="shrink-0 font-medium text-blue-600 hover:underline disabled:opacity-50"
+                  disabled={!prompt.trim()} onClick={() => {
+                    setPasswordError(null);
+                    setPasswordDialog(true);
+                  }}>
+                  输入试用密码
+                </button>
+              </div>
+            ) : error && (
+              <div role="alert" className="text-red-600 text-xs font-medium">{error.message}</div>
+            )}
             {/* Input Form */}
             <form onSubmit={event => { event.preventDefault(); void sendPrompt(); }} className="relative">
               <textarea
@@ -479,14 +476,7 @@ export function ConfigPanel() {
 
         {/* 价格与操作栏 */}
         <div className="flex items-center justify-between pt-2 mt-1">
-          {!isParametersPanelOpen ? (
-            <div className="flex flex-col">
-              <span className="text-xs text-gray-500 font-medium">估算价格</span>
-              <span className="text-xl font-bold tracking-tight text-gray-900">{formatPrice(calculatePrice())}</span>
-            </div>
-          ) : (
-            <div className="flex-1"></div>
-          )}
+          <PriceSummary quote={quote} sliding={sliding} />
 
           <div className="flex gap-2 ml-auto w-full sm:w-auto">
             {!isParametersPanelOpen && (

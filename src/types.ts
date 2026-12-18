@@ -10,7 +10,8 @@ export const dimensions = {
   roundedCorners: ['桌面圆角', 5, 95, 1, '%'],
 } as const;
 
-export const DINING_HEIGHT = 60; // cm，按桌面上表面高度选择参照物
+// 按桌面上表面的高度（cm）切换参照，与滑块提示和设计助手共用分界值。
+export const referenceHeights = { side: 50, dining: 60, bar: 86 } as const;
 
 export const materials = {
   titanium: '钛金属',
@@ -36,6 +37,7 @@ export interface DesignResponse {
 }
 
 export const trialLimit = 10;
+export const trialEndedMessage = '试用次数已用完。如需继续试用，请联系作者。';
 export interface TrialStatus {
   remaining: number;
   unlocked: boolean;

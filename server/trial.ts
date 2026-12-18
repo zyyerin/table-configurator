@@ -1,5 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { isObject, trialLimit, type TrialStatus } from '../src/types.ts';
+import { isObject, trialEndedMessage, trialLimit, type TrialStatus } from '../src/types.ts';
 
 export interface LedgerStore {
   read(): Promise<{ text: string; version: string } | null>;
@@ -91,8 +91,10 @@ function reserve(trial: Trial, id: string, password: unknown, paid: boolean) {
     if (!status().unlocked && visitor.used >= trialLimit) {
       const locked = (error: string, code = 403) =>
         Response.json({ trial: status(), passwordRequired: true, error }, { status: code });
-      if (!grant || !trial.password) return locked('试用次数已用完，管理员尚未设置密码。');
-      if (!password) return locked('免费试用次数已用完，请输入试用密码。');
+      if (!grant || !trial.password) {
+        return Response.json({ trial: status(), error: trialEndedMessage }, { status: 403 });
+      }
+      if (!password) return locked(trialEndedMessage);
       if ((visitor.retryAt ?? 0) > now) return locked('尝试次数过多，请在 10 分钟后重试。', 429);
       if (typeof password !== 'string' || password.length > 128 ||
           !timingSafeEqual(hash(password), hash(trial.password))) {

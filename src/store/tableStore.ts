@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
 import type { TableParameters } from '../types';
+import { estimate } from '../pricing.ts';
 
 // 已保存设计接口
 interface SavedDesign {
@@ -61,38 +62,8 @@ export const useTableStore = create<TableState>()(
         parameters: { ...state.parameters, ...updates },
       })),
 
-      // 计算价格
-      calculatePrice: () => {
-        const { parameters } = get();
-        
-        // 基础价格
-        let price = 10000;
-        
-        // 根据尺寸调整价格
-        price += (parameters.tableWidth - 60) * 200;
-        price += (parameters.tableLength - 120) * 150;
-        price += (parameters.legHeight - 75) * 100;
-        price += (parameters.tableThickness - 3) * 500;
-        price += (parameters.legWidth - 4) * 200;
-        price += (parameters.legMinWidth - 2) * 150;
-        price += Math.abs(parameters.legTiltAngle) * 50; // 倾斜角度加工费
-        
-        // 圆角加工费用
-        price += parameters.roundedCorners * 30; // 圆角程度越高，加工费用越高
-        
-        // 根据材质调整价格
-        const materialMultiplier = {
-          'titanium': 1.8,
-          'bronze': 1.5,
-          'plastic': 0.8,
-          'stainless_steel': 1.2
-        };
-        
-        price *= materialMultiplier[parameters.material];
-        
-        return Math.max(5000, Math.round(price));
-      },
-      
+      calculatePrice: () => estimate(get().parameters).total,
+
       // 保存设计
       saveDesign: (name, description = '') => {
         const { parameters, savedDesigns } = get();

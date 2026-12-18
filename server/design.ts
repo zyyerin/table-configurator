@@ -1,6 +1,6 @@
 import { flashOutputLimit, trialStatus, withTrial, type Trial } from './trial.ts';
 import {
-  dimensions, DINING_HEIGHT, materials, historyLimit, promptLimit, isDesign, isObject, isTable,
+  dimensions, referenceHeights, materials, historyLimit, promptLimit, isDesign, isObject, isTable,
   type DesignMessage, type TableParameters,
 } from '../src/types.ts';
 
@@ -20,8 +20,8 @@ const systemPrompt = `你是 MeshRare 的家具设计师，和用户一起设计
 可调参数及约束：
 ${rules}
 legHeight 是整桌高度，包含桌面厚度 tableThickness。只改变厚度时保持整桌高度不变。
-整桌高度低于 ${DINING_HEIGHT} cm 时预览显示沙发和书，否则显示餐椅和马克杯。参照物仅用于比对尺寸，不计价，不作为参数返回。
-用户要求将普通桌改为茶几且没有指定高度时，建议使用 45 cm；指定了高度则以用户要求和可调范围为准。
+预览按整桌高度显示尺寸参照。低于 ${referenceHeights.side} cm 是沙发和书，${referenceHeights.side}–${referenceHeights.dining - 1} cm 是双铃闹钟和一双拖鞋，${referenceHeights.dining}–${referenceHeights.bar - 1} cm 是餐椅和马克杯，${referenceHeights.bar} cm 起是吧台椅和高脚酒杯。参照物仅用于比对尺寸，不计价，不作为参数返回。
+用户明确要求改变桌子用途且未指定高度时，茶几建议 45 cm，边几建议 55 cm，高桌或吧台桌建议 90 cm。指定了高度则以用户要求和可调范围为准。
 桌下净高等于 legHeight 减去 tableThickness。比如桌高 80 厘米、桌面厚 5 厘米时，legHeight 为 80，桌下净高为 75。
 legWidth 和 legMinWidth 分别是桌腿顶部、底部的直径。legTiltAngle 是相对竖直方向的外倾角，0° 为竖直，不支持内倾。
 material 可选值与含义为 ${JSON.stringify(materials)}。

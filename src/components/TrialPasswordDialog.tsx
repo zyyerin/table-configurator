@@ -19,10 +19,10 @@ export function TrialPasswordDialog({ error, onConfirm, onCancel }: Props) {
     <dialog ref={dialog} aria-labelledby="trial-title" onCancel={onCancel}
       className="m-auto w-[370px] rounded-2xl p-6 text-gray-900 shadow-xl backdrop:bg-gray-900/30">
       <h2 id="trial-title" className="flex items-center gap-2 text-lg font-semibold">
-        <LockKeyhole size={19} className="text-blue-600" />10 次 AI 试用已用完
+        <LockKeyhole size={19} className="text-blue-600" />输入试用密码
       </h2>
       <p className="mt-2 text-sm leading-6 text-gray-600">
-        输入试用密码即可继续发送，本月在此浏览器免重复验证。灵感预设和手动调整仍可使用。
+        验证后将发送当前需求，本月在此浏览器无需重复输入密码。
       </p>
       <form className="mt-4" onSubmit={event => {
         event.preventDefault();
